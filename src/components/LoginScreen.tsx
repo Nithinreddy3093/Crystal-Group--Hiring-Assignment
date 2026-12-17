@@ -78,20 +78,21 @@ export function LoginScreen({
               : "Supabase Env Needed"}
           </span>
 
-          <button
-            type="button"
-            onClick={onOpenAISettings}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-medium transition cursor-pointer ${
-              health?.aiConfigured
-                ? "bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100"
-                : "bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200"
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            {health?.aiConfigured
-              ? "AI Coach Ready"
-              : "Configure Free AI Key"}
-          </button>
+          {health?.aiConfigured ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-medium bg-sky-50 border-sky-200 text-sky-700">
+              <Sparkles className="w-3.5 h-3.5" />
+              AI Coach Connected
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAISettings}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-medium transition cursor-pointer bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Configure Free AI Key
+            </button>
+          )}
         </div>
 
         {/* Two Role Cards */}

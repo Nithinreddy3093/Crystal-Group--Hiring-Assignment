@@ -38,7 +38,7 @@ export function resolveAICredentials(
       model:
         provider === "groq"
           ? process.env.GROQ_MODEL || "llama-3.3-70b-versatile"
-          : process.env.GEMINI_MODEL || "gemini-2.5-flash",
+          : process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     };
   }
 
@@ -60,7 +60,7 @@ export function resolveAICredentials(
     return {
       provider: "gemini",
       apiKey: geminiKey,
-      model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
     };
   }
 

@@ -32,17 +32,23 @@ create index if not exists idx_reviews_month
 
 -- Automatically refresh updated_at on row updates
 create or replace function public.set_updated_at()
-returns trigger as $$
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
 begin
   new.updated_at = now();
   return new;
 end;
-$$ language plpgsql;
+$$;
 
 drop trigger if exists trg_performance_reviews_updated_at on public.performance_reviews;
 create trigger trg_performance_reviews_updated_at
   before update on public.performance_reviews
   for each row execute function public.set_updated_at();
+
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.performance_reviews to anon, authenticated;
 
 -- Prototype RLS policy (hardcoded login prototype without Supabase Auth).
 -- In production, replace with auth.uid() / role-based policies.
@@ -52,5 +58,6 @@ drop policy if exists "Prototype full access" on public.performance_reviews;
 create policy "Prototype full access"
   on public.performance_reviews
   for all
+  to anon, authenticated
   using (true)
   with check (true);

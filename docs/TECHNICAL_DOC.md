@@ -1,7 +1,7 @@
 # Crystal People (Lite) — Technical Document
 
 ## 1. Problem & Architecture Overview
-**Crystal People (Lite)** is an internal monthly performance check-in prototype built for Crystal Group’s 20-person Cold Chain operations team. It supports two roles—**Manager** (monthly 1–5 scoring + written feedback) and **Employee** (chronological score & feedback timeline)—backed by **Supabase (PostgreSQL)** and a **free AI API** (Google Gemini 2.5 Flash or Groq Llama 3.3 70B).
+**Crystal People (Lite)** is an internal monthly performance check-in prototype built for Crystal Group’s 20-person Cold Chain operations team. It supports two roles—**Manager** (monthly 1–5 scoring + written feedback) and **Employee** (chronological score & feedback timeline)—backed by **Supabase (PostgreSQL)** and a **free AI API** (Google Gemini 3.5 Flash-Lite or Groq Llama 3.3 70B).
 
 ```text
 Browser (Next.js Client UI)

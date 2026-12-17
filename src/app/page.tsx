@@ -209,7 +209,7 @@ export default function HomePage() {
                   <Sparkles className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">
                     {health?.aiConfigured || aiApiKey
-                      ? "AI Ready"
+                      ? "AI Connected"
                       : "AI Setup"}
                   </span>
                 </button>
