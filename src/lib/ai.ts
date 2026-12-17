@@ -92,11 +92,43 @@ function extractJsonObject(raw: string): string {
 const GEMINI_FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash-lite",
-  "gemini-3-flash",
+  "gemini-3-flash-preview",
 ];
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function discoverGeminiFlashModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+        apiKey
+      )}`
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{
+        name?: string;
+        supportedGenerationMethods?: string[];
+      }>;
+    };
+    return (data.models ?? [])
+      .filter(
+        (m) =>
+          m.name &&
+          m.supportedGenerationMethods?.includes("generateContent") &&
+          m.name.includes("gemini") &&
+          m.name.includes("flash") &&
+          !m.name.includes("tts") &&
+          !m.name.includes("image") &&
+          !m.name.includes("audio")
+      )
+      .map((m) => (m.name as string).replace(/^models\//, ""))
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
 }
 
 async function callGeminiOnce<T>(
@@ -188,40 +220,57 @@ async function callFreeAIJson<T>(
   userPrompt: string
 ): Promise<{ data: T; providerLabel: string }> {
   if (creds.provider === "gemini") {
-    const candidates = Array.from(
+    const staticCandidates = Array.from(
       new Set([creds.model, ...GEMINI_FALLBACK_MODELS])
     );
 
     let lastStatus = 500;
     let lastErr = "Gemini request failed.";
+    let hadTransientOverload = false;
+    const tried = new Set<string>();
 
-    for (const model of candidates) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const result = await callGeminiOnce<T>(
-          creds.apiKey,
-          model,
-          systemPrompt,
-          userPrompt
-        );
-        if (result.ok) {
-          return { data: result.data, providerLabel: result.providerLabel };
+    const tryModels = async (models: string[]) => {
+      for (const model of models) {
+        if (tried.has(model)) continue;
+        tried.add(model);
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const result = await callGeminiOnce<T>(
+            creds.apiKey,
+            model,
+            systemPrompt,
+            userPrompt
+          );
+          if (result.ok) {
+            return { data: result.data, providerLabel: result.providerLabel };
+          }
+
+          lastStatus = result.status;
+          lastErr = result.errText;
+          if (result.status === 503 || result.status === 429) {
+            hadTransientOverload = true;
+            if (attempt === 0) {
+              await sleep(650);
+              continue;
+            }
+          }
+          break;
         }
 
-        lastStatus = result.status;
-        lastErr = result.errText;
-
-        // Retry once on transient overload/rate-limit, then move to fallback model
-        if ((result.status === 503 || result.status === 429) && attempt === 0) {
-          await sleep(650);
-          continue;
+        if (lastStatus === 401 || lastStatus === 403) {
+          return null;
         }
-        break;
       }
+      return null;
+    };
 
-      // Stop immediately on auth errors rather than trying other models
-      if (lastStatus === 400 || lastStatus === 401 || lastStatus === 403) {
-        break;
-      }
+    const primaryRes = await tryModels(staticCandidates);
+    if (primaryRes) return primaryRes;
+
+    if (lastStatus !== 401 && lastStatus !== 403) {
+      const discovered = await discoverGeminiFlashModels(creds.apiKey);
+      const dynamicRes = await tryModels(discovered);
+      if (dynamicRes) return dynamicRes;
     }
 
     // Optional automatic fallback to Groq if configured on server
@@ -235,7 +284,7 @@ async function callFreeAIJson<T>(
       );
     }
 
-    if (lastStatus === 503 || lastStatus === 429) {
+    if (hadTransientOverload) {
       throw new Error(
         "Gemini free tier is experiencing a temporary demand spike (503). Please try again in a few seconds."
       );
