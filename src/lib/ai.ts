@@ -89,60 +89,76 @@ function extractJsonObject(raw: string): string {
   return trimmed;
 }
 
-async function callFreeAIJson<T>(
-  creds: AICredentials,
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash-lite",
+  "gemini-3-flash",
+];
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callGeminiOnce<T>(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ ok: true; data: T; providerLabel: string } | { ok: false; status: number; errText: string }> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemPrompt }],
+      },
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: userPrompt }],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: "application/json",
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    return { ok: false, status: res.status, errText };
+  }
+
+  const payload = await res.json();
+  const text: string | undefined =
+    payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) {
+    return { ok: false, status: 502, errText: "Gemini API returned an empty response." };
+  }
+
+  const parsed = JSON.parse(extractJsonObject(text)) as T;
+  return { ok: true, data: parsed, providerLabel: `Gemini (${model})` };
+}
+
+async function callGroqJson<T>(
+  apiKey: string,
+  model: string,
   systemPrompt: string,
   userPrompt: string
 ): Promise<{ data: T; providerLabel: string }> {
-  if (creds.provider === "gemini") {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      creds.model
-    )}:generateContent?key=${encodeURIComponent(creds.apiKey)}`;
-
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: userPrompt }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 260)}`);
-    }
-
-    const payload = await res.json();
-    const text: string | undefined =
-      payload?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) {
-      throw new Error("Gemini API returned an empty response.");
-    }
-    const parsed = JSON.parse(extractJsonObject(text)) as T;
-    return { data: parsed, providerLabel: `Gemini (${creds.model})` };
-  }
-
-  // Groq free tier (OpenAI-compatible)
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${creds.apiKey}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: creds.model,
+      model,
       temperature: 0.3,
       response_format: { type: "json_object" },
       messages: [
@@ -163,7 +179,72 @@ async function callFreeAIJson<T>(
     throw new Error("Groq API returned an empty response.");
   }
   const parsed = JSON.parse(extractJsonObject(text)) as T;
-  return { data: parsed, providerLabel: `Groq (${creds.model})` };
+  return { data: parsed, providerLabel: `Groq (${model})` };
+}
+
+async function callFreeAIJson<T>(
+  creds: AICredentials,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ data: T; providerLabel: string }> {
+  if (creds.provider === "gemini") {
+    const candidates = Array.from(
+      new Set([creds.model, ...GEMINI_FALLBACK_MODELS])
+    );
+
+    let lastStatus = 500;
+    let lastErr = "Gemini request failed.";
+
+    for (const model of candidates) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await callGeminiOnce<T>(
+          creds.apiKey,
+          model,
+          systemPrompt,
+          userPrompt
+        );
+        if (result.ok) {
+          return { data: result.data, providerLabel: result.providerLabel };
+        }
+
+        lastStatus = result.status;
+        lastErr = result.errText;
+
+        // Retry once on transient overload/rate-limit, then move to fallback model
+        if ((result.status === 503 || result.status === 429) && attempt === 0) {
+          await sleep(650);
+          continue;
+        }
+        break;
+      }
+
+      // Stop immediately on auth errors rather than trying other models
+      if (lastStatus === 400 || lastStatus === 401 || lastStatus === 403) {
+        break;
+      }
+    }
+
+    // Optional automatic fallback to Groq if configured on server
+    const groqKey = process.env.GROQ_API_KEY?.trim() || "";
+    if (groqKey.length > 10 && !groqKey.includes("your-")) {
+      return callGroqJson<T>(
+        groqKey,
+        process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+        systemPrompt,
+        userPrompt
+      );
+    }
+
+    if (lastStatus === 503 || lastStatus === 429) {
+      throw new Error(
+        "Gemini free tier is experiencing a temporary demand spike (503). Please try again in a few seconds."
+      );
+    }
+
+    throw new Error(`Gemini API error (${lastStatus}): ${lastErr.slice(0, 260)}`);
+  }
+
+  return callGroqJson<T>(creds.apiKey, creds.model, systemPrompt, userPrompt);
 }
 
 export async function analyzeReviewDraft(params: {
